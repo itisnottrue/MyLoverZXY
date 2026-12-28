@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#050004">
+<title>Heart</title>
+<style>
+  *, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
+  html { height:100%; background:#050004; }
+  body {
+    height:100vh;
+    height:100dvh;
+    overflow:hidden;
+    background:
+      radial-gradient(ellipse 95% 62% at 50% 42%, rgba(104,0,34,0.9) 0%, rgba(44,0,18,0.55) 38%, rgba(6,0,8,0) 74%),
+      radial-gradient(circle at 50% 118%, rgba(128,0,44,0.55) 0%, rgba(5,0,6,0) 62%),
+      #050004;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  #c { position:fixed; inset:0; display:block; width:100%; height:100%; }
+
+  .caption {
+    position: fixed;
+    left: 0; right: 0;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 9vh);
+    text-align: center;
+    pointer-events: none;
+    font-size: clamp(13px, 3.6vw, 16px);
+    letter-spacing: 0.3em;
+    text-indent: 0.3em;
+    color: rgba(255, 208, 224, 0.55);
+    text-shadow: 0 0 20px rgba(255, 55, 105, 0.75), 0 0 46px rgba(255, 30, 90, 0.35);
+    animation: capIn 2.6s cubic-bezier(.16,.84,.32,1) 1.1s both,
+               capBreath 5.5s ease-in-out 3.7s infinite;
+  }
+  @keyframes capIn {
+    from { opacity:0; transform: translateY(14px); filter: blur(6px); }
+    to   { opacity:1; transform: translateY(0);    filter: blur(0); }
+  }
+  @keyframes capBreath {
+    0%, 100% { opacity: 0.55; }
+    50%      { opacity: 0.95; }
+  }
+
+  /* ---------- 点击弹出的文字 ---------- */
+  .pop {
+    position: fixed;
+    left: 0; top: 0;
+    pointer-events: none;
+    z-index: 9;
+    transform: translate(-50%, -50%);
+    will-change: transform, opacity;
+  }
+  .pop-inner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    font-size: clamp(16px, 5vw, 20px);
+    line-height: 1;
+    opacity: 1;
+    animation: floatUp 1.9s cubic-bezier(.22, .61, .36, 1) forwards;
+    filter: drop-shadow(0 0 10px rgba(255, 62, 112, .85))
+            drop-shadow(0 0 26px rgba(255, 30, 90, .45));
+  }
+  .pop-inner span {
+    display: inline-block;
+    opacity: 0;
+    animation: charPop .62s cubic-bezier(.18, 1.6, .42, 1) forwards;
+  }
+  .pop-inner span.han {
+    font-weight: 700;
+    color: #fff6fb;
+    text-shadow: 0 0 16px rgba(255, 95, 145, .95);
+  }
+  .pop-inner span.emo {
+    font-size: .95em;
+    margin: 0 .1em;
+    transform-origin: 50% 60%;
+  }
+
+  @keyframes charPop {
+    0%   { opacity: 0; transform: translateY(12px) scale(.2); }
+    55%  { opacity: 1; transform: translateY(-4px) scale(1.24); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes floatUp {
+    0%   { opacity: 1; transform: translateY(6px) scale(.9); }
+    18%  { opacity: 1; transform: translateY(-12px) scale(1.05); }
+    58%  { opacity: 1; transform: translateY(-80px) scale(1); }
+    100% { opacity: 0; transform: translateY(-145px) scale(.98); }
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="caption">每一次跳动，都在想你一遍</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+
+  var W = 0, H = 0, DPR = 1;
+
+  /* ---------------- 配置 ---------------- */
+
+  // 粒子配色：从顶部亮粉到底部深红
+  var PALETTE = [
+    [255, 232, 243],
+    [255, 178, 206],
+    [255, 118, 154],
+    [255, 68, 114],
+    [232, 28, 78],
+    [184, 12, 58]
+  ];
+
+  var SPR = [];        // 预渲染光点
+  var particles = [];  // 心形粒子
+  var motes = [];      // 背景飘浮微尘
+
+  /* ---------------- 工具 ---------------- */
+
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+
+  // 心形隐式方程：(x²+y²-1)³ - x²y³ ≤ 0 为内部
+  function field(x, y) {
+    var a = x * x + y * y - 1;
+    return a * a * a - x * x * y * y * y;
+  }
+
+  function makeSprite(rgb, alpha) {
+    var size = 64;
+    var cv = document.createElement('canvas');
+    cv.width = cv.height = size;
+    var g = cv.getContext('2d');
+    var grd = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    var c = rgb[0] + ',' + rgb[1] + ',' + rgb[2];
+    grd.addColorStop(0.00, 'rgba(' + c + ',' + alpha + ')');
+    grd.addColorStop(0.22, 'rgba(' + c + ',' + (alpha * 0.62) + ')');
+    grd.addColorStop(0.48, 'rgba(' + c + ',' + (alpha * 0.20) + ')');
+    grd.addColorStop(1.00, 'rgba(' + c + ',0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, size, size);
+    return cv;
+  }
+
+  function initSprites() {
+    SPR = [];
+    for (var i = 0; i < PALETTE.length; i++) {
+      SPR.push({
+        edge: makeSprite(PALETTE[i], 0.95),
+        core: makeSprite(PALETTE[i], 0.46)
+      });
+    }
+  }
+
+  /* ---------------- 构建 ---------------- */
+
+  function build() {
+    var area = W * H;
+    var N = Math.round(Math.min(2400, Math.max(760, area / 250)));
+
+    particles = [];
+    var guard = 0;
+
+    while (particles.length < N && guard < N * 120) {
+      guard++;
+      var x = rnd(-1.18, 1.18);
+      var y = rnd(-1.06, 1.30);
+      var f = field(x, y);
+      if (f > 0) continue;
+
+      var isEdge = f > -0.055;
+
+      // 屏幕坐标：y 轴向下
+      var by = -(y - 0.12);
+
+      // 由顶部到底部的色彩映射
+      var norm = (by + 1.12) / 2.02;
+      norm = norm < 0 ? 0 : norm > 1 ? 1 : norm;
+      norm = Math.pow(norm, 0.82) + rnd(-0.07, 0.07);
+      var idx = Math.floor(norm * PALETTE.length);
+      if (idx < 0) idx = 0;
+      if (idx > PALETTE.length - 1) idx = PALETTE.length - 1;
+      if (isEdge && idx > 0 && Math.random() < 0.55) idx -= 1;
+
+      particles.push({
+        bx: x,
+        by: by,
+        r: isEdge ? rnd(0.9, 1.7) : rnd(1.0, 2.5),
+        sp: isEdge ? SPR[idx].edge : SPR[idx].core,
+        ph: rnd(0, Math.PI * 2),
+        sd: rnd(0.5, 1.35),
+        amp: isEdge ? rnd(0.005, 0.013) : rnd(0.004, 0.010),
+        ox: 0, oy: 0, vx: 0, vy: 0
+      });
+    }
+
+    // 背景微尘
+    motes = [];
+    for (var m = 0; m < 36; m++) {
+      motes.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: rnd(0.6, 1.9),
+        vy: rnd(0.08, 0.42),
+        vx: rnd(-0.12, 0.12),
+        a: rnd(0.14, 0.5),
+        ph: rnd(0, Math.PI * 2),
+        sp: rnd(0.4, 1.1)
+      });
+    }
+  }
+
+  /* ---------------- 尺寸 ---------------- */
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    if (!particles.length) build();
+  }
+
+  /* ---------------- 心跳曲线 ---------------- */
+
+  function beat(t) {
+    var P = 1.15;
+    var p = (t % P) / P;
+    var g1 = Math.exp(-Math.pow((p - 0.10) / 0.052, 2));
+    var g2 = Math.exp(-Math.pow((p - 0.27) / 0.070, 2));
+    return g1 + 0.68 * g2;
+  }
+
+  /* ---------------- 点击弹出的文字 ---------------- */
+
+  // 每个预设是一个字符数组（emoji 整颗放一项，避免被拆开）。
+  // 想换文案：直接改这里；想多条随机：再加一组。
+  var PRESETS = [
+    ['❤️', '芯', '❤️']
+  ];
+
+  var lastPop = -1;
+
+  function spawnPop(x, y) {
+    var now = performance.now();
+    if (now - lastPop < 90) return;
+    lastPop = now;
+
+    var chars = PRESETS[(Math.random() * PRESETS.length) | 0];
+
+    // 贴边点击时收一点，保证整串字不被裁掉
+    var px = Math.max(56, Math.min(W - 56, x));
+    var py = Math.max(130, Math.min(H - 70, y));
+
+    var wrap = document.createElement('div');
+    wrap.className = 'pop';
+    wrap.style.left = px + 'px';
+    wrap.style.top = py + 'px';
+
+    var inner = document.createElement('div');
+    inner.className = 'pop-inner';
+
+    for (var i = 0; i < chars.length; i++) {
+      var ch = chars[i];
+      var s = document.createElement('span');
+      s.textContent = ch;
+      s.className = /[\u4e00-\u9fff]/.test(ch) ? 'han' : 'emo';
+      s.style.animationDelay = (i * 70) + 'ms';
+      inner.appendChild(s);
+    }
+
+    wrap.appendChild(inner);
+    document.body.appendChild(wrap);
+
+    setTimeout(function () {
+      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+    }, 2800);
+  }
+
+  /* ---------------- 交互 ---------------- */
+
+  var lastBurst = -1;
+
+  function burst(px, py, S, cx, cy) {
+    var now = performance.now();
+    if (now - lastBurst < 140) return;
+    lastBurst = now;
+
+    for (var i = 0; i < particles.length; i++) {
+      var p = particles[i];
+      var x = cx + p.bx * S;
+      var y = cy + p.by * S;
+      var dx = x - px, dy = y - py;
+      var d = Math.sqrt(dx * dx + dy * dy) || 1;
+      var falloff = 1 - d / (S * 2.0);
+      if (falloff < 0) falloff = 0;
+      var imp = rnd(4, 13) * (0.3 + falloff * 1.5);
+      p.vx += (dx / d) * imp;
+      p.vy += (dy / d) * imp;
+    }
+  }
+
+  function onDown(e) {
+    var t = e.touches ? e.touches[0] : e;
+    var S = Math.min(W * 0.30, H * 0.235);
+    spawnPop(t.clientX, t.clientY);
+    burst(t.clientX, t.clientY, S * (1 + 0.05), W / 2, H * 0.46);
+  }
+
+  window.addEventListener('pointerdown', onDown, { passive: true });
+
+  /* ---------------- 渲染 ---------------- */
+
+  var start = performance.now();
+
+  function frame(now) {
+    var t = (now - start) / 1000;
+    var bv = beat(t);
+    var scale = 1 + 0.042 * bv;
+
+    var cx = W / 2;
+    var cy = H * 0.46;
+    var S = Math.min(W * 0.30, H * 0.235) * scale;
+
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'lighter';
+
+    // 背景微尘
+    for (var m = 0; m < motes.length; m++) {
+      var mo = motes[m];
+      mo.y -= mo.vy;
+      mo.x += mo.vx + Math.sin(t * mo.sp + mo.ph) * 0.16;
+      if (mo.y < -10) { mo.y = H + 10; mo.x = Math.random() * W; }
+      if (mo.x < -10) mo.x = W + 10;
+      if (mo.x > W + 10) mo.x = -10;
+      var mr = mo.r * 3.4;
+      ctx.globalAlpha = mo.a * (0.6 + 0.4 * Math.sin(t * 1.4 + mo.ph));
+      ctx.drawImage(SPR[1].core, mo.x - mr, mo.y - mr, mr * 2, mr * 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // 局部坐标：绕心形中心，带极缓的摆动
+    ctx.translate(cx, cy + Math.sin(t * 0.55) * 2.5);
+    ctx.rotate(Math.sin(t * 0.42) * 0.018);
+
+    // 中心光晕
+    var glowR = S * (2.05 + 0.16 * bv);
+    ctx.globalAlpha = 0.16 + 0.14 * bv;
+    ctx.drawImage(SPR[3].core, -glowR, -glowR, glowR * 2, glowR * 2);
+    ctx.globalAlpha = 1;
+
+    // 心形粒子
+    for (var i = 0; i < particles.length; i++) {
+      var p = particles[i];
+
+      p.ox += p.vx;
+      p.oy += p.vy;
+      p.vx *= 0.918;
+      p.vy *= 0.918;
+      p.ox *= 0.925;
+      p.oy *= 0.925;
+
+      var jx = Math.sin(t * p.sd + p.ph) * p.amp;
+      var jy = Math.cos(t * p.sd * 0.92 + p.ph * 1.31) * p.amp;
+
+      var x = (p.bx + jx) * S + p.ox;
+      var y = (p.by + jy) * S + p.oy;
+      var r = p.r * (1 + 0.22 * bv) * 2.45;
+
+      ctx.drawImage(p.sp, x - r, y - r, r * 2, r * 2);
+    }
+
+    ctx.globalCompositeOperation = 'source-over';
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------------- 启动 ---------------- */
+
+  initSprites();
+  resize();
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', function () {
+    setTimeout(resize, 240);
+  });
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
