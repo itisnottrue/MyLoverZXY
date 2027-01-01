@@ -657,7 +657,7 @@
   <nav class="links" aria-label="页面导航">
     <a href="#beauty">心动的每一帧</a>
     <a href="#milestones">我们的时光</a>
-    <!-- <a href="#letter">一封情书</a> -->
+    <a href="#letter">一封情书</a>
   </nav>
   <span class="nav-chip">在一起 <b id="navDays">0</b> 天</span>
 </header>
@@ -737,7 +737,7 @@
   </section>
 
   <!-- ================= 一封情书：读取 static/告白信.md ================= -->
-<!--  <section class="section" id="letter" data-sec="letter">
+ <section class="section" id="letter" data-sec="letter">
     <div class="wrap">
       <header class="tl-head">
         <span class="eyebrow reveal">A Love Letter</span>
@@ -752,7 +752,7 @@
         </article>
       </div>
     </div>
-  </section> -->
+  </section>
 
   <!-- ================= 结尾 ================= -->
   <section class="finale" id="finale" data-sec="finale">
@@ -2456,9 +2456,19 @@
     }
   }
 
+  /* 线上部署（GitHub Pages 等）看的是服务器上的 static/data.js，读本地文件夹的 ↻ 用不上，隐藏；
+     只有本地双击（file://）或本机预览（localhost / 127.0.0.1 / 局域网）才显示。 */
+  function isWebDeploy() {
+    if (location.protocol !== 'http:' && location.protocol !== 'https:') return false;
+    var h = location.hostname;
+    return !(h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]' ||
+      /^192\.168\./.test(h) || /^10\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h));
+  }
+
   function setupDirSource() {
     if (!fsBtn) return;
     if (typeof window.showDirectoryPicker !== 'function') { fsBtn.hidden = true; return; }
+    if (isWebDeploy()) { fsBtn.hidden = true; return; }
     fsBtn.addEventListener('click', onPickClick);
     /* 上次选过的文件夹：有权限的话，打开页面就静默重读一次（新加的照片打开就能看到） */
     (async function () {
